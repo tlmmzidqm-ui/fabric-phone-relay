@@ -1,15 +1,1 @@
-{
-  "name": "fabric-phone-relay",
-  "version": "2.0.0",
-  "description": "WebSocket signaling and message relay for FabricPhoneMod-26.3-v8",
-  "main": "server.js",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "dependencies": {
-    "ws": "^8.18.0"
-  }
-}
+
