@@ -1,0 +1,11 @@
+{
+  "name": "ios27phone-relay",
+  "version": "1.2.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

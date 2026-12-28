@@ -1,0 +1,19 @@
+pluginManagement {
+    repositories {
+        maven {
+            name = 'Fabric'
+            url = 'https://maven.fabricmc.net/'
+        }
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'ios27phone-monorepo'
+
+include 'common'
+include 'fabric-1.21.11'
+include 'fabric-26.1'
+include 'fabric-26.2'
+include 'fabric-26.3'
+include 'fabric-26.4'
