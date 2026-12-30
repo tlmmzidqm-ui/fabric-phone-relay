@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createGroups } from './groups.js';
 
 export function phoneForKey(der) {
   return (BigInt('0x' + createHash('sha256').update(der).digest('hex')) % 10000000000n)
@@ -33,6 +34,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
   const size = db.prepare('SELECT count(*) AS count FROM messages');
   expire.run(Date.now() - 30 * 86400000);
   const online = new Map(), calls = new Map();
+  const groups = createGroups(db,online,send,p => [...calls.values()].some(c => c.from===p || c.to===p));
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ service: 'fabric-phone-relay', online: online.size }));
@@ -77,6 +79,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
           phone = m.phone; clearTimeout(authTimer);
           online.set(phone, ws);
           send(ws, { type: 'registered' }); notifyPresence(phone);
+          groups.sync(ws,phone);
           for (const row of get.all(phone)) send(ws, deliver(row));
         } catch { ws.close(1008, 'Invalid identity'); }
         return;
@@ -94,8 +97,14 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
         }
         return;
       }
+      if (groups.handle(ws,phone,m)) return;
       if (!valid(m.to) || m.to === phone) return;
       const target = online.get(m.to);
+      if (groups.blockedBy(m.to,phone)) {
+        if (m.type==='call_invite') send(ws,{type:'call_unavailable',callId:m.callId,reason:'Unavailable'});
+        else if (m.type==='chat_message') send(ws,{type:'error',message:'Recipient unavailable'});
+        return;
+      }
       if (m.type === 'chat_message' && idValid(m.messageId) && typeof m.text === 'string' &&
           m.text.trim() && m.text.length <= 1000) {
         if (Date.now() - chatStart > 60000) { chatStart = Date.now(); chatCount = 0; }
@@ -113,7 +122,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
       if (!idValid(m.callId)) return;
       if (m.type === 'call_invite') {
         if (!target) { send(ws, { type: 'call_unavailable', callId: m.callId, from: m.to }); return; }
-        if ([...calls.values()].some(c => [c.from,c.to].some(p => p === phone || p === m.to)) || calls.has(m.callId)) {
+        if (groups.busy(phone) || groups.busy(m.to) || calls.has(m.callId)) {
           send(ws, { type: 'call_unavailable', callId: m.callId, from: m.to, reason: 'Busy' }); return;
         }
         calls.set(m.callId, { from: phone, to: m.to, active: false, time: Date.now() });
@@ -124,21 +133,23 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
       if (m.type === 'call_accept' && phone === c.to && !c.active) {
         c.active = true;
         send(target, { type: 'call_accept', callId: m.callId, from: phone });
-      } else if (m.type === 'call_hangup') finish(m.callId, 'Ended');
+      } else if (m.type === 'call_hangup') finish(m.callId, c.active ? 'Call ended' : phone===c.to ? 'Declined' : 'Cancelled');
       else if (m.type === 'audio' && c.active && typeof m.data === 'string' &&
-        m.data.length === 856 && /^[A-Za-z0-9+/]+={0,2}$/.test(m.data))
+        (m.data.length === 856 || m.data.length === 2560) && /^[A-Za-z0-9+/]+={0,2}$/.test(m.data))
         send(target, { type: 'audio', callId: m.callId, from: phone, data: m.data });
     });
     ws.on('close', () => {
       clearTimeout(authTimer);
       if (phone && online.get(phone) === ws) {
         online.delete(phone); notifyPresence(phone);
+        groups.disconnect(phone);
         for (const [id,c] of calls) if (c.from === phone || c.to === phone) finish(id, 'Disconnected');
       }
     });
   });
   const sweep = setInterval(() => {
     expire.run(Date.now() - 30 * 86400000);
+    groups.sweep();
     for (const [id,c] of calls) if (!c.active && Date.now() - c.time > 45000) finish(id, 'Timed out');
   }, 5000);
   sweep.unref();
