@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "ios27phone",
+  "version": "${version}",
+  "name": "iOS 27 Phone",
+  "description": "iOS 27 Phone with always-on Dynamic Island notch, small/extended popups, and keybind support (no Fabric API required).",
+  "authors": ["${authors}"],
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.ios27phone.fabric.Ios27PhoneMod"
+    ]
+  },
+  "mixins": [
+    "ios27phone.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.18.1",
+    "minecraft": "~26.2"
+  }
+}
