@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign, randomUUID } from 'node:crypto';
+import { WebSocket } from 'ws';
+import { createRelay, phoneForKey } from './server.js';
+
+function client(url, keys = generateKeyPairSync('ed25519')) {
+  const der = keys.publicKey.export({ type: 'spki', format: 'der' });
+  const phone = phoneForKey(der);
+  const ws = new WebSocket(url);
+  const messages = [], waiters = [];
+  ws.on('message', raw => {
+    const m = JSON.parse(raw.toString());
+    if (m.type === 'auth_challenge') {
+      ws.send(JSON.stringify({ type: 'register', phone, publicKey: der.toString('base64'),
+        signature: sign(null, Buffer.from(m.nonce), keys.privateKey).toString('base64') }));
+      return;
+    }
+    messages.push(m);
+    for (const wake of [...waiters]) wake();
+  });
+  const wait = type => new Promise((resolve, reject) => {
+    const check = () => {
+      const i = messages.findIndex(m => m.type === type);
+      if (i < 0) return;
+      clearTimeout(timeout); waiters.splice(waiters.indexOf(check), 1);
+      resolve(messages.splice(i,1)[0]);
+    };
+    const timeout = setTimeout(() => {
+      waiters.splice(waiters.indexOf(check), 1); reject(Error('Timed out: ' + type));
+    }, 4000);
+    waiters.push(check); check();
+  });
+  return { ws, phone, wait, send: obj => ws.send(JSON.stringify(obj)) };
+}
+
+test('authenticated presence, offline delivery, and call audio', async t => {
+  const relay = createRelay({ database: ':memory:' });
+  await new Promise(resolve => relay.server.listen(0, '127.0.0.1', resolve));
+  const url = 'ws://127.0.0.1:' + relay.server.address().port;
+  const a = client(url);
+  let b;
+  t.after(() => { a.ws.terminate(); b?.ws.terminate(); relay.close(); });
+  await a.wait('registered');
+  const messageId = randomUUID();
+  const bKeys = generateKeyPairSync('ed25519');
+  const bPhone = phoneForKey(bKeys.publicKey.export({ type: 'spki', format: 'der' }));
+  a.send({ type: 'chat_message', to: bPhone, messageId, text: 'Hello' });
+  await a.wait('message_accepted');
+  b = client(url, bKeys);
+  await b.wait('registered');
+  const message = await b.wait('chat_message');
+  assert.equal(message.from, a.phone);
+  assert.equal(message.text, 'Hello');
+  b.send({ type: 'message_ack', messageId });
+  assert.equal((await a.wait('message_delivered')).messageId, messageId);
+  a.send({ type: 'presence_subscribe', phones: [b.phone] });
+  assert.equal((await a.wait('presence_snapshot')).statuses[b.phone], true);
+  const callId = randomUUID();
+  a.send({ type: 'call_invite', to: b.phone, callId });
+  assert.equal((await b.wait('call_invite')).from, a.phone);
+  b.send({ type: 'call_accept', to: a.phone, callId });
+  await a.wait('call_accept');
+  const data = Buffer.alloc(640, 7).toString('base64');
+  a.send({ type: 'audio', to: b.phone, callId, data });
+  assert.equal((await b.wait('audio')).data, data);
+  a.send({ type: 'call_hangup', to: b.phone, callId });
+  await b.wait('call_hangup');
+});
