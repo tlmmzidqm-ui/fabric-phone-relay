@@ -4,7 +4,7 @@ const phone = p => typeof p === 'string' && /^\d{10}$/.test(p);
 const uuid = s => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(s);
 const unique = a => [...new Set(Array.isArray(a) ? a.filter(phone) : [])];
 
-export function createGroups(db, online, send, directBusy) {
+export function createGroups(db, online, send, directBusy, receipts) {
   db.exec(`CREATE TABLE IF NOT EXISTS phone_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS group_members (id TEXT, phone TEXT, admin INTEGER NOT NULL, PRIMARY KEY(id,phone));
     CREATE TABLE IF NOT EXISTS group_pending (id TEXT, recipient TEXT, group_id TEXT, sender TEXT, body TEXT, time INTEGER,
@@ -47,6 +47,21 @@ export function createGroups(db, online, send, directBusy) {
   };
   const error = (ws,message) => send(ws,{type:'error',message});
   function handle(ws,p,m) {
+    if (m.type==='block_sync') {
+      const list=unique(m.phones).filter(n=>n!==p).slice(0,500);
+      db.exec('BEGIN');
+      try {
+        db.prepare('DELETE FROM blocks WHERE phone=?').run(p);
+        const add=db.prepare('INSERT OR IGNORE INTO blocks VALUES (?,?)');
+        for (const n of list) {
+          add.run(p,n);
+          db.prepare('DELETE FROM messages WHERE recipient=? AND sender=?').run(p,n);
+          db.prepare('DELETE FROM group_pending WHERE recipient=? AND sender=?').run(p,n);
+        }
+        db.exec('COMMIT');
+      } catch(e) { db.exec('ROLLBACK'); throw e; }
+      send(ws,{type:'block_list',phones:list}); return true;
+    }
     if (m.type === 'block_set') {
       if (!phone(m.phone) || m.phone===p) return true;
       if (m.blocked === true) {
@@ -128,8 +143,10 @@ export function createGroups(db, online, send, directBusy) {
       const time=Date.now(), insert=db.prepare('INSERT OR IGNORE INTO group_pending VALUES (?,?,?,?,?,?)');
       for (const n of s.members) {
         if (blockedBy(n,p)) continue;
-        if (insert.run(m.messageId,n,m.id,p,m.text,time).changes)
+        if (insert.run(m.messageId,n,m.id,p,m.text,time).changes) {
+          if (n!==p) receipts.record(m.messageId,n,p,m.id);
           notify(n,{type:'group_message',id:m.messageId,groupId:m.id,from:p,text:m.text,timestampMs:time});
+        }
       }
     } else if (m.type==='group_call_start' && uuid(m.callId) && !calls.has(m.callId) && !busy(p)) {
       const invited=new Set(s.members.filter(n=>n!==p && online.has(n) && !busy(n) && !blockedBy(n,p) && !blockedBy(p,n)));

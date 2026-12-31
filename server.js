@@ -6,6 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createGroups } from './groups.js';
+import { createReceipts } from './receipts.js';
 
 export function phoneForKey(der) {
   return (BigInt('0x' + createHash('sha256').update(der).digest('hex')) % 10000000000n)
@@ -34,7 +35,8 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
   const size = db.prepare('SELECT count(*) AS count FROM messages');
   expire.run(Date.now() - 30 * 86400000);
   const online = new Map(), calls = new Map();
-  const groups = createGroups(db,online,send,p => [...calls.values()].some(c => c.from===p || c.to===p));
+  const receipts=createReceipts(db,online,send);
+  const groups = createGroups(db,online,send,p => [...calls.values()].some(c => c.from===p || c.to===p),receipts);
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ service: 'fabric-phone-relay', online: online.size }));
@@ -50,6 +52,8 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
     const c = calls.get(id);
     if (!c) return;
     calls.delete(id);
+    if (!c.active && reason!=='Declined')
+      receipts.event('missed:'+id,c.to,{type:'missed_call',callId:id,from:c.from,timestampMs:c.time});
     for (const [a,b] of [[c.from,c.to],[c.to,c.from]])
       send(online.get(a), { type: 'call_hangup', callId: id, from: b, reason });
   };
@@ -80,6 +84,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
           online.set(phone, ws);
           send(ws, { type: 'registered' }); notifyPresence(phone);
           groups.sync(ws,phone);
+          receipts.sync(ws,phone);
           for (const row of get.all(phone)) send(ws, deliver(row));
         } catch { ws.close(1008, 'Invalid identity'); }
         return;
@@ -98,6 +103,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
         return;
       }
       if (groups.handle(ws,phone,m)) return;
+      if (receipts.handle(ws,phone,m)) return;
       if (!valid(m.to) || m.to === phone) return;
       const target = online.get(m.to);
       if (groups.blockedBy(m.to,phone)) {
@@ -115,13 +121,17 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
         if (get.all(m.to).length >= 500) { send(ws, { type: 'error', message: 'Recipient inbox is full' }); return; }
         const time = Date.now();
         const result = insert.run(m.messageId, phone, m.to, m.text, time);
+        if (result.changes) receipts.record(m.messageId,m.to,phone);
         send(ws, { type: 'message_accepted', messageId: m.messageId, to: m.to });
         if (result.changes && target) send(target, deliver({ id: m.messageId, sender: phone, recipient: m.to, body: m.text, time }));
         return;
       }
       if (!idValid(m.callId)) return;
       if (m.type === 'call_invite') {
-        if (!target) { send(ws, { type: 'call_unavailable', callId: m.callId, from: m.to }); return; }
+        if (!target) {
+          receipts.event('missed:'+m.callId,m.to,{type:'missed_call',callId:m.callId,from:phone,timestampMs:Date.now()});
+          send(ws, { type: 'call_unavailable', callId: m.callId, from: m.to }); return;
+        }
         if (groups.busy(phone) || groups.busy(m.to) || calls.has(m.callId)) {
           send(ws, { type: 'call_unavailable', callId: m.callId, from: m.to, reason: 'Busy' }); return;
         }
@@ -150,6 +160,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
   const sweep = setInterval(() => {
     expire.run(Date.now() - 30 * 86400000);
     groups.sweep();
+    receipts.sweep();
     for (const [id,c] of calls) if (!c.active && Date.now() - c.time > 45000) finish(id, 'Timed out');
   }, 5000);
   sweep.unref();

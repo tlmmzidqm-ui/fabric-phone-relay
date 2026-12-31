@@ -54,6 +54,11 @@ test('authenticated presence, offline delivery, and call audio', async t => {
   assert.equal(message.text, 'Hello');
   b.send({ type: 'message_ack', messageId });
   assert.equal((await a.wait('message_delivered')).messageId, messageId);
+  b.send({type:'message_read',messageId});
+  await b.wait('read_confirmed');
+  const read=await a.wait('message_read');
+  assert.equal(read.from,b.phone);
+  a.send({type:'event_ack',eventId:read.eventId});
   a.send({ type: 'presence_subscribe', phones: [b.phone] });
   assert.equal((await a.wait('presence_snapshot')).statuses[b.phone], true);
   const callId = randomUUID();
@@ -66,6 +71,23 @@ test('authenticated presence, offline delivery, and call audio', async t => {
   assert.equal((await b.wait('audio')).data, data);
   a.send({ type: 'call_hangup', to: b.phone, callId });
   await b.wait('call_hangup');
+});
+
+test('missed calls are delivered when an offline recipient reconnects', async t => {
+  const relay=createRelay({database:':memory:'});
+  await new Promise(resolve=>relay.server.listen(0,'127.0.0.1',resolve));
+  const url='ws://127.0.0.1:'+relay.server.address().port;
+  const a=client(url), keys=generateKeyPairSync('ed25519');
+  const phone=phoneForKey(keys.publicKey.export({type:'spki',format:'der'}));
+  let b;
+  t.after(()=>{a.ws.terminate();b?.ws.terminate();relay.close();});
+  await a.wait('registered');
+  const callId=randomUUID();
+  a.send({type:'call_invite',to:phone,callId}); await a.wait('call_unavailable');
+  b=client(url,keys); await b.wait('registered');
+  const missed=await b.wait('missed_call');
+  assert.equal(missed.callId,callId); assert.equal(missed.from,a.phone);
+  b.send({type:'event_ack',eventId:missed.eventId});
 });
 
 test('group permissions, messages, blocking and mixed-call routing', async t => {
@@ -88,6 +110,11 @@ test('group permissions, messages, blocking and mixed-call routing', async t => 
   b.send({type:'group_send',id,messageId,text:'Hi everyone'});
   assert.equal((await c.wait('group_message')).from,b.phone);
   await a.wait('group_message'); await b.wait('group_message');
+  c.send({type:'message_read',messageId,groupId:id});
+  await c.wait('read_confirmed');
+  const read=await b.wait('message_read');
+  assert.equal(read.from,c.phone); assert.equal(read.groupId,id);
+  b.send({type:'event_ack',eventId:read.eventId});
   for (const p of [a,b,c]) p.send({type:'group_ack',id:messageId});
   const callId=randomUUID();
   a.send({type:'group_call_start',id,callId});
