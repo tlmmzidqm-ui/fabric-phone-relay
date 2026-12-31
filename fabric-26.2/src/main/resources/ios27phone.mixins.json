@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.ios27phone.fabric.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "MinecraftClientMixin",
+    "TitleScreenMixin",
+    "HudMixin",
+    "OptionsMixin",
+    "KeyboardActivityMixin",
+    "MouseActivityMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

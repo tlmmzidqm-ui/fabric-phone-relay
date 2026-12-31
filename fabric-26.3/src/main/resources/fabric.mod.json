@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "ios27phone",
+  "version": "${version}",
+  "name": "iOS 27 Phone",
+  "description": "iOS-style phone, messaging, calls and an in-game YouTube browser.",
+  "authors": ["${authors}"],
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.ios27phone.fabric.Ios27PhoneMod"
+    ]
+  },
+  "mixins": [
+    "ios27phone.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.18.1",
+    "minecraft": "~26.3"
+  }
+}
