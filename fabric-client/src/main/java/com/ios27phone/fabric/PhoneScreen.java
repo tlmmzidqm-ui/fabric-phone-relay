@@ -34,10 +34,13 @@ public final class PhoneScreen extends DeviceScreen {
             client.gui.setScreen(new LauncherScreen(old));
         }
     }
-    static void app(Screen previous,String app) {
+    static PhoneScreen create(Screen previous,String app) {
         PhoneScreen p=new PhoneScreen(previous);
         p.tab=Tab.valueOf(app); p.page=0;
-        Minecraft.getInstance().gui.setScreen(p);
+        return p;
+    }
+    static void app(Screen previous,String app) {
+        Minecraft.getInstance().gui.setScreen(create(previous,app));
     }
     private void switchTab(Tab t) {
         tab=t; page=0; dial=false; status="";
@@ -186,7 +189,7 @@ public final class PhoneScreen extends DeviceScreen {
             init();
         }
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float dt) {
+    @Override protected void renderContent(GuiGraphicsExtractor g,int mx,int my,float dt) {
         PhoneStyle.panel(g,x,y,w,h);
         boolean call=tab==Tab.PHONE && (!Ios27PhoneMod.ISLAND.activeCallId.isEmpty() || !Ios27PhoneMod.CALL_RESULT.isEmpty());
         if (call) {
@@ -202,7 +205,7 @@ public final class PhoneScreen extends DeviceScreen {
             if (h<260) {
                 g.centeredText(font,PhoneStyle.fit(font,title,w-24),cx,y+45,0xffffffff);
                 g.centeredText(font,state,cx,y+59,0xffb7bdc9);
-                super.extractRenderState(g,mx,my,dt); return;
+                super.renderContent(g,mx,my,dt); return;
             }
             for (int r=0;r<24;r++) {
                 int half=(int)Math.sqrt(24*24-(r-24)*(r-24));
@@ -216,6 +219,6 @@ public final class PhoneScreen extends DeviceScreen {
             if (tab==Tab.SETTINGS && h>=250) label(g,"Number: "+Ios27PhoneMod.IDENTITY.phoneNumber10,y+231,0xffb7bdc9);
             if (!status.isEmpty()) label(g,status,y+h-45,0xffffb454);
         }
-        super.extractRenderState(g,mx,my,dt);
+        super.renderContent(g,mx,my,dt);
     }
 }

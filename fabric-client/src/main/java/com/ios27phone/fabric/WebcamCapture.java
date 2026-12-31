@@ -41,7 +41,9 @@ final class WebcamCapture implements AutoCloseable {
                         if (FaceTimeFrames.valid(data)) { status="Camera on"; frames.accept(data); }
                         exchange.sendResponseHeaders(204,-1);
                     } else if (path.equals("/"+token+"/error") && exchange.getRequestMethod().equals("POST")) {
-                        status="Camera unavailable or permission denied"; exchange.sendResponseHeaders(204,-1);
+                        String detail=new String(exchange.getRequestBody().readNBytes(120),StandardCharsets.UTF_8).replaceAll("[\\r\\n]+"," ").trim();
+                        status=detail.isEmpty()?"Camera unavailable or permission denied":"Camera error: "+detail;
+                        exchange.sendResponseHeaders(204,-1);
                     } else exchange.sendResponseHeaders(404,-1);
                 } finally { exchange.close(); }
             });
@@ -50,6 +52,7 @@ final class WebcamCapture implements AutoCloseable {
             profile=Files.createTempDirectory("ios27phone-webcam-");
             process=new ProcessBuilder(browser.toString(),"--headless=new","--user-data-dir="+profile,
                     "--no-first-run","--no-default-browser-check","--disable-background-networking",
+                    "--autoplay-policy=no-user-gesture-required",
                     "--use-fake-ui-for-media-stream","http://127.0.0.1:"+http.getAddress().getPort()+"/"+token)
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
             if (closed) close();
@@ -73,7 +76,7 @@ final class WebcamCapture implements AutoCloseable {
                   setTimeout(send,350);
                 }
                 send();
-              } catch(e){ await fetch('./'+TOKEN+'/error',{method:'POST'}); }
+              } catch(e){ await fetch('./'+TOKEN+'/error',{method:'POST',body:(e&&e.name?e.name:'Error')+': '+(e&&e.message?e.message:'')}); }
             })();
             </script>
             """.replace("TOKEN","'"+token+"'");

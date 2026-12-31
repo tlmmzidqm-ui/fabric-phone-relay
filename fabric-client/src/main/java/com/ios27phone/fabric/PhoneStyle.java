@@ -10,7 +10,10 @@ final class PhoneStyle {
         g.fill(x + w/2 - 22, y + 6, x + w/2 + 22, y + 10, 0xff050506);
         g.fill(x + w/2 - 30, y + h - 6, x + w/2 + 30, y + h - 4, 0xff777982);
     }
-    private static void rounded(GuiGraphicsExtractor g,int x,int y,int w,int h,int radius,int color) {
+    static void rounded(GuiGraphicsExtractor g,int x,int y,int w,int h,int radius,int color) {
+        if (w<=0 || h<=0) return;
+        radius=Math.max(0,Math.min(radius,Math.min(w,h)/2));
+        if (radius==0) { g.fill(x,y,x+w,y+h,color); return; }
         g.fill(x,y+radius,x+w,y+h-radius,color);
         for (int d=0;d<radius;d++) {
             int inset=(int)Math.ceil(radius-Math.sqrt(radius*radius-(radius-d-.5)*(radius-d-.5)));

@@ -64,7 +64,7 @@ final class WorldScreen extends DeviceScreen {
         }
         if (!lastCode.equals(WorldService.code()) || !lastStatus.equals(WorldService.status()) || !lastProxy.equals(WorldVersionProxy.status) || lastHosting!=WorldService.hosting()) init();
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float dt) {
+    @Override protected void renderContent(GuiGraphicsExtractor g,int mx,int my,float dt) {
         PhoneStyle.panel(g,x,y,w,h);
         label(g,"World",y+38,0xffffffff);
         if (WorldService.hosting()) {
@@ -74,7 +74,7 @@ final class WorldScreen extends DeviceScreen {
         }
         String status=translating || !WorldVersionProxy.status.isEmpty()?WorldVersionProxy.status:WorldService.status();
         if (!status.isEmpty()) label(g,status,y+181,0xffffb454);
-        super.extractRenderState(g,mx,my,dt);
+        super.renderContent(g,mx,my,dt);
     }
     @Override public void removed() {
         if (translating && !connecting) { translating=false; WorldService.leaveGuest(); }
