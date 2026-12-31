@@ -1,0 +1,31 @@
+plugins {
+    id 'net.fabricmc.fabric-loom'
+}
+
+base {
+    archivesName = "ios27phone-fabric-26.2"
+}
+
+sourceSets.main.java.srcDirs = [rootProject.file('fabric-client/src/main/java')]
+
+dependencies {
+    minecraft "com.mojang:minecraft:26.2"
+    implementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    compileOnly project(':common')
+}
+
+processResources {
+    inputs.property "version", project.version
+    inputs.property "authors", project.mod_authors
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version, "authors": project.mod_authors
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 25
+}
+
+jar {
+    from(project(':common').sourceSets.main.output)
+}
