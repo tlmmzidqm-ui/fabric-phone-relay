@@ -1,0 +1,33 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.17.21' apply false
+}
+
+subprojects {
+    apply plugin: 'java'
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(25)
+        }
+        withSourcesJar()
+    }
+    repositories {
+        mavenCentral()
+        maven {
+            name = 'Fabric'
+            url = 'https://maven.fabricmc.net/'
+        }
+    }
+}
+
+// Standalone, dependency-free bridge for guests using vanilla Minecraft.
+tasks.register('worldGuestJar', Jar) {
+    dependsOn ':common:classes'
+    archiveFileName = 'phone-world-guest.jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    from(project(':common').sourceSets.main.output) {
+        include 'com/ios27phone/core/WorldGuest*.class'
+        include 'com/ios27phone/core/WorldLocalProxy*.class'
+        include 'com/ios27phone/core/WorldTunnel*.class'
+    }
+    manifest { attributes 'Main-Class': 'com.ios27phone.core.WorldGuest' }
+}
