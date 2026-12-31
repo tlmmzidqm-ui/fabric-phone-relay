@@ -26,9 +26,9 @@ final class HistoryScreen extends DeviceScreen {
             button("›",x+w/2+2,y+h-29,wide()/2-2,20,()->{page=Math.min((calls.size()-1)/count,page+1);init();});
         }
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float dt) {
+    @Override protected void renderContent(GuiGraphicsExtractor g,int mx,int my,float dt) {
         PhoneStyle.panel(g,x,y,w,h); label(g,"Call history",y+36,0xffffffff);
         if (ActivityService.data.calls.isEmpty()) label(g,"No calls yet",y+56,0xffb7bdc9);
-        super.extractRenderState(g,mx,my,dt);
+        super.renderContent(g,mx,my,dt);
     }
 }

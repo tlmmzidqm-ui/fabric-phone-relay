@@ -198,6 +198,11 @@ public final class Ios27PhoneMod implements ClientModInitializer {
             }
             case "chat_message" -> {
                 if (!PhoneNumbers.valid(from)) return;
+                if (GameDuelService.receiveChat(from, str(msg, "text"))) {
+                    JsonObject ack=RelayClient.packet("message_ack"); ack.addProperty("messageId",str(msg,"messageId"));
+                    if (RELAY!=null) RELAY.send(ack);
+                    return;
+                }
                 if (GroupService.blocked.contains(from)) {
                     JsonObject ack=RelayClient.packet("message_ack"); ack.addProperty("messageId",str(msg,"messageId"));
                     if (RELAY!=null) RELAY.send(ack);

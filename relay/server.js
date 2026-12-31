@@ -43,7 +43,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ service: 'fabric-phone-relay', online: online.size }));
   });
-  const wss = new WebSocketServer({ server, maxPayload: 12000, perMessageDeflate: false });
+  const wss = new WebSocketServer({ server, maxPayload: 64000, perMessageDeflate: false });
   const notifyPresence = phone => {
     for (const ws of online.values()) if (ws.subscriptions?.has(phone))
       send(ws, { type: 'presence_update', phone, online: online.has(phone) });
@@ -70,7 +70,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
     ws.on('message', (raw, binary) => {
       if (binary) return ws.close(1003, 'Text only');
       if (Date.now() - windowStart > 1000) { windowStart = Date.now(); count = 0; }
-      if (++count > 110) return ws.close(1008, 'Rate limit');
+      if (++count > 260) return ws.close(1008, 'Rate limit');
       let m;
       try { m = JSON.parse(raw.toString()); } catch { return; }
       if (!m || typeof m !== 'object') return;
@@ -150,11 +150,11 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
       } else if (m.type === 'call_hangup') finish(m.callId, c.active ? 'Call ended' : phone===c.to ? 'Declined' : 'Cancelled');
       else if (m.type === 'video_off' && c.active)
         send(target,{type:'video_off',callId:m.callId,from:phone});
-      else if (m.type === 'video' && c.active && ['front','face','spectate'].includes(m.mode) &&
-        typeof m.data === 'string' && m.data.length >= 100 && m.data.length <= 9336 &&
+      else if (m.type === 'video' && c.active && ['front','back','face','spectate'].includes(m.mode) &&
+        typeof m.data === 'string' && m.data.length >= 100 && m.data.length <= 48000 &&
         /^[A-Za-z0-9+/]+={0,2}$/.test(m.data)) {
         const key=phone===c.from?'fromVideoAt':'toVideoAt', now=Date.now();
-        if (now-(c[key]||0) >= 250 && target?.bufferedAmount < 24000) {
+        if (now-(c[key]||0) >= 16 && target?.bufferedAmount < 512000) {
           c[key]=now;
           send(target,{type:'video',callId:m.callId,from:phone,mode:m.mode,data:m.data});
         }

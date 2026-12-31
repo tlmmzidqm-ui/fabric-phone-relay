@@ -21,7 +21,7 @@ final class BrowserFrameDecoder implements AutoCloseable {
                 byte[] bytes=browser.frame.getAndSet(null);
                 if (bytes==null) { Thread.sleep(8); continue; }
                 try {
-                    NativeImage image=NativeImage.read(bytes);
+                    NativeImage image=FrameDecoder.decode(bytes);
                     if (image.getWidth()<1 || image.getHeight()<1 || image.getWidth()>2048 || image.getHeight()>2048) {
                         image.close(); continue;
                     }

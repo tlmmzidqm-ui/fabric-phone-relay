@@ -12,67 +12,31 @@ final class AppIconButton extends Button {
         this.color=color; this.index=index;
     }
     @Override protected void extractContents(GuiGraphicsExtractor g,int mx,int my,float dt) {
-        int size=Math.min(36,Math.max(14,getHeight()-13));
+        int size=Math.min(34,Math.min(getWidth()-4,Math.max(18,getHeight()-11)));
         int x=getX()+(getWidth()-size)/2,y=getY()+1;
-        g.fill(x+3,y,x+size-3,y+size,color);
-        g.fill(x,y+3,x+size,y+size-3,color);
-        int cx=x+size/2,cy=y+size/2;
-        if (index==4) {
-            for (int i=0;i<Math.max(3,size/4);i++)
-                g.fill(cx-size/8,cy-size/5+i,cx-size/8+i+1,cy-size/5+i+1,0xffffffff);
-            for (int i=0;i<Math.max(3,size/4);i++)
-                g.fill(cx-size/8,cy+size/5-i,cx-size/8+i+1,cy+size/5-i+1,0xffffffff);
-        } else {
-            int u=Math.max(1,size/12), white=0xffffffff;
-            switch(index) {
-                case 0 -> {
-                    g.fill(cx-4*u,cy-4*u,cx-2*u,cy-1*u,white);
-                    g.fill(cx-3*u,cy-2*u,cx-1*u,cy+1*u,white);
-                    g.fill(cx-1*u,cy,cx+2*u,cy+3*u,white);
-                    g.fill(cx+1*u,cy+2*u,cx+4*u,cy+4*u,white);
-                }
-                case 1 -> {
-                    g.fill(cx-4*u,cy-3*u,cx+4*u,cy+2*u,white);
-                    g.fill(cx-3*u,cy+2*u,cx-1*u,cy+4*u,white);
-                }
-                case 2 -> {
-                    g.fill(cx-2*u,cy-4*u,cx+2*u,cy,white);
-                    g.fill(cx-4*u,cy+u,cx+4*u,cy+4*u,white);
-                }
-                case 3 -> {
-                    g.fill(cx-4*u,cy-4*u,cx+4*u,cy+4*u,white);
-                    g.fill(cx-3*u,cy-3*u,cx+3*u,cy+3*u,color);
-                    g.fill(cx,cy-2*u,cx+u,cy+u,white);
-                    g.fill(cx,cy,cx+2*u,cy+u,white);
-                }
-                case 6 -> {
-                    g.fill(cx-4*u,cy-3*u,cx+u,cy+3*u,white);
-                    for (int i=0;i<4*u;i++)
-                        g.fill(cx+u,cy-2*u+i,cx+2*u+i,cy-2*u+i+1,white);
-                }
-                case 7 -> {
-                    for (int i=-4*u;i<=4*u;i++) {
-                        int half=(int)Math.sqrt(16*u*u-i*i);
-                        if (half>0) {
-                            g.fill(cx-half,cy+i,cx-half+u,cy+i+1,white);
-                            g.fill(cx+half-u,cy+i,cx+half,cy+i+1,white);
-                        }
-                    }
-                    g.fill(cx-3*u,cy,cx+3*u,cy+u,white);
-                }
-                default -> {
-                    g.fill(cx-4*u,cy-4*u,cx+4*u,cy+4*u,white);
-                    g.fill(cx-2*u,cy-2*u,cx+2*u,cy+2*u,color);
-                    g.fill(cx-u,cy-u,cx+u,cy+u,white);
-                }
-            }
+        PhoneStyle.rounded(g,x,y,size,size,Math.max(4,size/4),color);
+        if (isHoveredOrFocused()) {
+            PhoneStyle.rounded(g,x,y,size,size,Math.max(4,size/4),0x28ffffff);
         }
+        int cx=x+size/2,cy=y+size/2;
+        AppTransition.drawIconGlyph(g,cx,cy,size,index,color);
         var font=Minecraft.getInstance().font;
-        g.centeredText(font,getMessage().getString(),cx,y+size+2,0xffffffff);
+        String label=getMessage().getString();
+        float labelScale=font.width(label)>getWidth()+2?0.70f:0.80f;
+        g.pose().pushMatrix();
+        g.pose().translate(cx,y+size+2);
+        g.pose().scale(labelScale,labelScale);
+        g.centeredText(font,label,0,0,0xffffffff);
+        g.pose().popMatrix();
         int badge=index==1?ActivityService.unread():index==3?ActivityService.missedCount():0;
         if (badge>0) {
-            g.fill(x+size-6,y-1,x+size+8,y+10,0xffe63843);
-            g.centeredText(font,badge>99?"99+":String.valueOf(badge),x+size+1,y,0xffffffff);
+            int bx=x+size-5, by=y-2;
+            PhoneStyle.rounded(g,bx,by,12,10,5,0xffe63843);
+            g.pose().pushMatrix();
+            g.pose().translate(bx+6,by+1.5f);
+            g.pose().scale(0.75f,0.75f);
+            g.centeredText(font,badge>99?"99+":String.valueOf(badge),0,0,0xffffffff);
+            g.pose().popMatrix();
         }
     }
 }

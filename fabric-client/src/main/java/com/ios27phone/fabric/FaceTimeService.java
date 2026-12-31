@@ -12,24 +12,44 @@ import java.util.Base64;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Call-scoped live frames. Camera capture is off until explicitly enabled. */
+/** Call-scoped in-Minecraft live camera frames. Supports Front (selfie), Back (first-person), and Spectate (third-person back) with selectable FPS. */
 final class FaceTimeService {
-    enum Mode { OFF, FRONT, FACE, SPECTATE }
+    enum Mode { OFF, FRONT, BACK, SPECTATE }
+    static final int[] FPS_OPTIONS = { 5, 10, 15, 20, 30, 60 };
+
     record Remote(byte[] bytes,String mode,long time) {}
     private static final ExecutorService encoder=Executors.newSingleThreadExecutor(r->{
         Thread t=new Thread(r,"ios27phone-video"); t.setDaemon(true); return t;
     });
     private static final AtomicBoolean pending=new AtomicBoolean();
     private static volatile Mode mode=Mode.OFF;
+    private static volatile int fps=30;
     private static volatile Remote remote;
-    private static volatile WebcamCapture webcam;
+    private static volatile Remote local;
     private static volatile int generation;
     private static CameraType oldCamera;
     private static long nextFrame;
+
     private FaceTimeService() {}
     static Mode mode() { return mode; }
+    static int fps() { return fps; }
+    static void cycleFps() {
+        for (int i=0;i<FPS_OPTIONS.length;i++) {
+            if (FPS_OPTIONS[i]==fps) { fps=FPS_OPTIONS[(i+1)%FPS_OPTIONS.length]; return; }
+        }
+        fps=30;
+    }
     static Remote remote() { return remote; }
-    static String status() { WebcamCapture c=webcam; return c==null?"":c.status; }
+    static Remote local() { return local; }
+    static String status() {
+        if (mode==Mode.OFF) return "";
+        return switch(mode) {
+            case FRONT -> "Front camera ("+fps+" FPS)";
+            case BACK -> "Back camera ("+fps+" FPS)";
+            case SPECTATE -> "Spectate view ("+fps+" FPS)";
+            default -> "";
+        };
+    }
     static boolean active() {
         var s=Ios27PhoneMod.ISLAND;
         return s.mode==DynamicIslandState.Mode.ACTIVE_CALL && !s.activeCallId.isEmpty() && GroupService.activeGroup.isEmpty();
@@ -38,19 +58,24 @@ final class FaceTimeService {
         if (!active()) return;
         cameraOff();
         if (next==Mode.OFF) return;
-        mode=next; int expected=generation;
-        if (next==Mode.FRONT) webcam=new WebcamCapture(bytes->transmit(bytes,Mode.FRONT,expected));
-        else if (next==Mode.FACE) {
-            Minecraft mc=Minecraft.getInstance();
-            if (mc.level!=null) { oldCamera=mc.options.getCameraType(); mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT); }
+        mode=next;
+        nextFrame=0;
+        Minecraft mc=Minecraft.getInstance();
+        if (mc.level!=null) {
+            if (oldCamera==null) oldCamera=mc.options.getCameraType();
+            CameraType target=switch(next) {
+                case FRONT -> CameraType.THIRD_PERSON_FRONT;
+                case BACK -> CameraType.FIRST_PERSON;
+                case SPECTATE -> CameraType.THIRD_PERSON_BACK;
+                default -> oldCamera;
+            };
+            if (target!=null) mc.options.setCameraType(target);
         }
     }
     private static void cameraOff() {
-        Mode previous=mode; mode=Mode.OFF; generation++;
-        WebcamCapture c=webcam; webcam=null; if (c!=null) c.close();
+        Mode previous=mode; mode=Mode.OFF; generation++; local=null;
         if (oldCamera!=null) {
-            var options=Minecraft.getInstance().options;
-            if (options.getCameraType()==CameraType.THIRD_PERSON_FRONT) options.setCameraType(oldCamera);
+            Minecraft.getInstance().options.setCameraType(oldCamera);
             oldCamera=null;
         }
         if (previous!=Mode.OFF && active() && Ios27PhoneMod.RELAY!=null) {
@@ -63,11 +88,13 @@ final class FaceTimeService {
     static void tick() {
         if (!active()) { if (mode!=Mode.OFF || remote!=null) end(); return; }
         Mode selected=mode;
-        if (selected!=Mode.FACE && selected!=Mode.SPECTATE) return;
+        if (selected==Mode.OFF) return;
         Minecraft mc=Minecraft.getInstance(); long now=System.currentTimeMillis();
-        // Do not share menus, chat, or the phone screen. Return to the game to share the view.
+        // Do not share menus, chat, or the phone screen. Return to the game to share the camera view.
         if (mc.level==null || mc.gui.screen()!=null || now<nextFrame || !pending.compareAndSet(false,true)) return;
-        nextFrame=now+350; int expected=generation;
+        long interval=Math.max(16L,1000L/Math.max(1,fps));
+        nextFrame=now+interval;
+        int expected=generation;
         try {
             Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), image->{
                 try (NativeImage owned=image) {
@@ -85,11 +112,14 @@ final class FaceTimeService {
         } catch (RuntimeException e) { pending.set(false); }
     }
     private static void transmit(byte[] bytes,Mode selected,int expected) {
-        if (generation!=expected || mode!=selected || !active() || Ios27PhoneMod.RELAY==null || !FaceTimeFrames.valid(bytes)) return;
-        if (selected!=Mode.FRONT && (Minecraft.getInstance().level==null || Minecraft.getInstance().gui.screen()!=null)) return;
+        if (generation!=expected || mode!=selected || !active() || !FaceTimeFrames.valid(bytes)) return;
+        if (Minecraft.getInstance().level==null || Minecraft.getInstance().gui.screen()!=null) return;
+        String wireMode = selected == Mode.BACK ? "face" : selected.name().toLowerCase(java.util.Locale.ROOT);
+        local=new Remote(bytes,wireMode,System.currentTimeMillis());
+        if (Ios27PhoneMod.RELAY==null) return;
         JsonObject p=Ios27PhoneMod.RELAY.packet("video");
         p.addProperty("to",Ios27PhoneMod.ISLAND.peerPhone10); p.addProperty("callId",Ios27PhoneMod.ISLAND.activeCallId);
-        p.addProperty("mode",selected.name().toLowerCase(java.util.Locale.ROOT));
+        p.addProperty("mode",wireMode);
         p.addProperty("data",Base64.getEncoder().encodeToString(bytes)); Ios27PhoneMod.RELAY.send(p);
     }
     static boolean receive(JsonObject msg) {
@@ -101,7 +131,7 @@ final class FaceTimeService {
             if (!active() || !s.activeCallId.equals(msg.get("callId").getAsString()) || !s.peerPhone10.equals(msg.get("from").getAsString())) return true;
             if (type.equals("video_off")) { remote=null; return true; }
             String encoded=msg.get("data").getAsString();
-            if (encoded.length()>9336) return true;
+            if (encoded.length()>48000) return true;
             byte[] bytes=Base64.getDecoder().decode(encoded);
             if (FaceTimeFrames.valid(bytes)) remote=new Remote(bytes,msg.get("mode").getAsString(),System.currentTimeMillis());
         } catch (RuntimeException ignored) {}
