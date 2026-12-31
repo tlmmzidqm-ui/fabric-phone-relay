@@ -167,6 +167,7 @@ public final class PhoneScreen extends DeviceScreen {
         if (Ios27PhoneMod.ISLAND.activeCallId.isEmpty()) {
             button("Done",bx,y+h-55,bw,24,()->{Ios27PhoneMod.CALL_RESULT=""; init();}); return;
         }
+        button("FaceTime",bx,y+h-116,bw,24,()->screen(new FaceTimeScreen(this)));
         if (mode==DynamicIslandState.Mode.INCOMING_CALL) {
             button("Accept",bx,y+h-86,bw,25,()->{Ios27PhoneMod.answer(); init();});
             button("Decline",bx,y+h-55,bw,25,()->{Ios27PhoneMod.hangup(); init();});

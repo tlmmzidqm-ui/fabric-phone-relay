@@ -45,6 +45,21 @@ final class AppIconButton extends Button {
                     g.fill(cx,cy-2*u,cx+u,cy+u,white);
                     g.fill(cx,cy,cx+2*u,cy+u,white);
                 }
+                case 6 -> {
+                    g.fill(cx-4*u,cy-3*u,cx+u,cy+3*u,white);
+                    for (int i=0;i<4*u;i++)
+                        g.fill(cx+u,cy-2*u+i,cx+2*u+i,cy-2*u+i+1,white);
+                }
+                case 7 -> {
+                    for (int i=-4*u;i<=4*u;i++) {
+                        int half=(int)Math.sqrt(16*u*u-i*i);
+                        if (half>0) {
+                            g.fill(cx-half,cy+i,cx-half+u,cy+i+1,white);
+                            g.fill(cx+half-u,cy+i,cx+half,cy+i+1,white);
+                        }
+                    }
+                    g.fill(cx-3*u,cy,cx+3*u,cy+u,white);
+                }
                 default -> {
                     g.fill(cx-4*u,cy-4*u,cx+4*u,cy+4*u,white);
                     g.fill(cx-2*u,cy-2*u,cx+2*u,cy+2*u,color);

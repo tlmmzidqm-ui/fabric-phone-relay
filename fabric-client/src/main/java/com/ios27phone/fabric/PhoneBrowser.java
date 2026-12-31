@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** An isolated Chromium process controlled over its loopback DevTools connection. */
 final class PhoneBrowser implements AutoCloseable, WebSocket.Listener {
     static final int WIDTH=390, HEIGHT=760;
+    static final int WIDE_WIDTH=960, WIDE_HEIGHT=540;
     final AtomicReference<byte[]> frame=new AtomicReference<>();
     volatile String status="Starting browser…";
     volatile String diagnostic="";
@@ -28,6 +29,10 @@ final class PhoneBrowser implements AutoCloseable, WebSocket.Listener {
     private volatile String sendError="";
     private volatile int screenshotId=-1;
     private volatile long screenshotStarted;
+    private volatile boolean castReceived;
+    private volatile long lastCastFrame;
+    private volatile int captureGeneration;
+    private volatile int viewportWidth=WIDTH, viewportHeight=HEIGHT;
     String debug() { return "sent="+sequence.get()+" response="+responseId+" sendingDone="+sends.isDone()+" partial="+incoming.length()+" sendError="+sendError+" last="+diagnostic; }
     private CompletableFuture<?> sends=CompletableFuture.completedFuture(null);
     private final StringBuilder incoming=new StringBuilder();
@@ -35,7 +40,7 @@ final class PhoneBrowser implements AutoCloseable, WebSocket.Listener {
     private final Path executable;
     private final String initialUrl;
     PhoneBrowser(Path executable) {
-        this(executable,"https://www.youtube.com/shorts");
+        this(executable,"https://www.youtube.com/");
     }
     PhoneBrowser(Path executable,String initialUrl) {
         this.executable=executable; this.initialUrl=initialUrl;
@@ -62,7 +67,7 @@ final class PhoneBrowser implements AutoCloseable, WebSocket.Listener {
             process=new ProcessBuilder(executable.toString(),"--headless=new","--remote-debugging-port=0",
                     "--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,
                     "--no-first-run","--no-default-browser-check","--disable-backgrounding-occluded-windows",
-                    "--disable-renderer-backgrounding","--disable-gpu","--run-all-compositor-stages-before-draw",
+                    "--disable-renderer-backgrounding",
                     "--window-size="+WIDTH+","+HEIGHT,"about:blank")
                     .redirectError(ProcessBuilder.Redirect.DISCARD).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
             if (closed) { process.destroy(); return; }
@@ -91,9 +96,7 @@ final class PhoneBrowser implements AutoCloseable, WebSocket.Listener {
         socket=ws;
         send("Page.enable",new JsonObject());
         send("Page.bringToFront",new JsonObject());
-        JsonObject metrics=new JsonObject(); metrics.addProperty("width",WIDTH); metrics.addProperty("height",HEIGHT);
-        metrics.addProperty("deviceScaleFactor",1); metrics.addProperty("mobile",false);
-        send("Emulation.setDeviceMetricsOverride",metrics);
+        applyViewport();
         navigate(initialUrl); status="Loading YouTube…";
         ws.request(1);
         Thread.ofVirtual().start(()->{
@@ -103,12 +106,24 @@ final class PhoneBrowser implements AutoCloseable, WebSocket.Listener {
     private synchronized void startCapture(WebSocket ws) {
         if (closed || screenshotStarted!=0) return;
         screenshotStarted=System.currentTimeMillis();
+        startStream(ws);
+    }
+    private synchronized void startStream(WebSocket ws) {
+        int generation=++captureGeneration;
+        castReceived=false; lastCastFrame=System.currentTimeMillis(); screenshotId=-1;
+        JsonObject cast=new JsonObject(); cast.addProperty("format","jpeg"); cast.addProperty("quality",78);
+        cast.addProperty("maxWidth",WIDE_WIDTH); cast.addProperty("maxHeight",HEIGHT);
+        cast.addProperty("everyNthFrame",3); send("Page.startScreencast",cast);
         Thread.ofVirtual().start(()->{
-            try { Thread.sleep(300); } catch (InterruptedException e) { return; }
-            while (!closed && !ws.isInputClosed()) {
-                if (screenshotId==-1 || System.currentTimeMillis()-screenshotStarted>5000) {
+            // Some Chromium builds stop sending screencast frames after navigation
+            // or resize. Keep one JPEG screenshot in flight as a watchdog fallback.
+            try { Thread.sleep(1200); } catch (InterruptedException e) { return; }
+            while (!closed && generation==captureGeneration && !ws.isInputClosed()) {
+                long now=System.currentTimeMillis();
+                if ((!castReceived || now-lastCastFrame>1000) &&
+                        (screenshotId==-1 || now-screenshotStarted>5000)) {
                     screenshotStarted=System.currentTimeMillis();
-                    JsonObject p=new JsonObject(); p.addProperty("format","png"); p.addProperty("fromSurface",true);
+                    JsonObject p=new JsonObject(); p.addProperty("format","jpeg"); p.addProperty("quality",78); p.addProperty("fromSurface",true);
                     send("Page.captureScreenshot",p);
                 }
                 try { Thread.sleep(125); } catch (InterruptedException e) { return; }
@@ -131,6 +146,7 @@ final class PhoneBrowser implements AutoCloseable, WebSocket.Listener {
                 if (msg.has("method") && "Page.loadEventFired".equals(msg.get("method").getAsString())) startCapture(ws);
                 if (msg.has("error")) status="Browser protocol error: "+msg.getAsJsonObject("error").get("message").getAsString();
                 if (msg.has("method") && "Page.screencastFrame".equals(msg.get("method").getAsString())) {
+                    castReceived=true; lastCastFrame=System.currentTimeMillis();
                     JsonObject p=msg.getAsJsonObject("params"), ack=new JsonObject();
                     ack.add("sessionId",p.get("sessionId")); send("Page.screencastFrameAck",ack);
                     frame.set(Base64.getDecoder().decode(p.get("data").getAsString())); status="";
@@ -138,6 +154,21 @@ final class PhoneBrowser implements AutoCloseable, WebSocket.Listener {
             } catch (RuntimeException e) { status="Browser frame error: "+e.getClass().getSimpleName(); } finally { incoming.setLength(0); }
         }
         ws.request(1); return null;
+    }
+    synchronized void setExpanded(boolean expanded) {
+        int w=expanded?WIDE_WIDTH:WIDTH, h=expanded?WIDE_HEIGHT:HEIGHT;
+        if (w==viewportWidth && h==viewportHeight) return;
+        viewportWidth=w; viewportHeight=h;
+        if (screenshotStarted!=0) send("Page.stopScreencast",new JsonObject());
+        applyViewport();
+        if (screenshotStarted!=0 && socket!=null) startStream(socket);
+    }
+    int viewportWidth() { return viewportWidth; }
+    int viewportHeight() { return viewportHeight; }
+    private void applyViewport() {
+        JsonObject metrics=new JsonObject(); metrics.addProperty("width",viewportWidth); metrics.addProperty("height",viewportHeight);
+        metrics.addProperty("deviceScaleFactor",1); metrics.addProperty("mobile",false);
+        send("Emulation.setDeviceMetricsOverride",metrics);
     }
     @Override public void onError(WebSocket ws,Throwable error) { if (!closed) status="Browser disconnected. Reopen YouTube to retry."; }
     @Override public CompletionStage<?> onClose(WebSocket ws,int code,String reason) {

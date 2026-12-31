@@ -7,8 +7,8 @@ import java.time.format.DateTimeFormatter;
 
 final class LauncherScreen extends DeviceScreen {
     private boolean locked=true;
-    private static final String[] APPS={"Phone","Messages","Contacts","History","YouTube","Settings","Calculator"};
-    private static final int[] COLORS={0xff35b967,0xff3cbb70,0xff7587a3,0xffe79836,0xffe63c43,0xff687889,0xffe68b28};
+    private static final String[] APPS={"Phone","Messages","Contacts","History","YouTube","Settings","FaceTime","World"};
+    private static final int[] COLORS={0xff35b967,0xff3cbb70,0xff7587a3,0xffe79836,0xffe63c43,0xff687889,0xff35b967,0xff4982c8};
     LauncherScreen(Screen previous) { super("Phone home",previous); }
     private void launch(int i) {
         switch(i) {
@@ -18,7 +18,8 @@ final class LauncherScreen extends DeviceScreen {
             case 3 -> minecraft.gui.setScreen(new HistoryScreen(this));
             case 4 -> minecraft.gui.setScreen(new YouTubeScreen(this));
             case 5 -> PhoneScreen.app(this,"SETTINGS");
-            case 6 -> minecraft.gui.setScreen(new CalculatorScreen(this));
+            case 6 -> minecraft.gui.setScreen(new FaceTimeScreen(this));
+            case 7 -> minecraft.gui.setScreen(new WorldScreen(this));
         }
     }
     @Override protected void init() {

@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createGroups } from './groups.js';
 import { createReceipts } from './receipts.js';
+import { createWorlds } from './worlds.js';
 
 export function phoneForKey(der) {
   return (BigInt('0x' + createHash('sha256').update(der).digest('hex')) % 10000000000n)
@@ -36,6 +37,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
   expire.run(Date.now() - 30 * 86400000);
   const online = new Map(), calls = new Map();
   const receipts=createReceipts(db,online,send);
+  const worlds=createWorlds(online,send);
   const groups = createGroups(db,online,send,p => [...calls.values()].some(c => c.from===p || c.to===p),receipts);
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -57,7 +59,8 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
     for (const [a,b] of [[c.from,c.to],[c.to,c.from]])
       send(online.get(a), { type: 'call_hangup', callId: id, from: b, reason });
   };
-  wss.on('connection', ws => {
+  wss.on('connection', (ws,req) => {
+    if (worlds.attach(ws,req)) return;
     const nonce = randomBytes(32).toString('base64url');
     let phone = null, windowStart = Date.now(), count = 0, chatStart = Date.now(), chatCount = 0;
     ws.subscriptions = new Set();
@@ -103,6 +106,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
         return;
       }
       if (groups.handle(ws,phone,m)) return;
+      if (worlds.handle(ws,phone,m)) return;
       if (receipts.handle(ws,phone,m)) return;
       if (!valid(m.to) || m.to === phone) return;
       const target = online.get(m.to);
@@ -144,6 +148,17 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
         c.active = true;
         send(target, { type: 'call_accept', callId: m.callId, from: phone });
       } else if (m.type === 'call_hangup') finish(m.callId, c.active ? 'Call ended' : phone===c.to ? 'Declined' : 'Cancelled');
+      else if (m.type === 'video_off' && c.active)
+        send(target,{type:'video_off',callId:m.callId,from:phone});
+      else if (m.type === 'video' && c.active && ['front','face','spectate'].includes(m.mode) &&
+        typeof m.data === 'string' && m.data.length >= 100 && m.data.length <= 9336 &&
+        /^[A-Za-z0-9+/]+={0,2}$/.test(m.data)) {
+        const key=phone===c.from?'fromVideoAt':'toVideoAt', now=Date.now();
+        if (now-(c[key]||0) >= 250 && target?.bufferedAmount < 24000) {
+          c[key]=now;
+          send(target,{type:'video',callId:m.callId,from:phone,mode:m.mode,data:m.data});
+        }
+      }
       else if (m.type === 'audio' && c.active && typeof m.data === 'string' &&
         (m.data.length === 856 || m.data.length === 2560) && /^[A-Za-z0-9+/]+={0,2}$/.test(m.data))
         send(target, { type: 'audio', callId: m.callId, from: phone, data: m.data });
@@ -152,6 +167,7 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
       clearTimeout(authTimer);
       if (phone && online.get(phone) === ws) {
         online.delete(phone); notifyPresence(phone);
+        worlds.disconnect(phone);
         groups.disconnect(phone);
         for (const [id,c] of calls) if (c.from === phone || c.to === phone) finish(id, 'Disconnected');
       }
@@ -160,11 +176,12 @@ export function createRelay({ database = process.env.DATA_PATH || './data/relay.
   const sweep = setInterval(() => {
     expire.run(Date.now() - 30 * 86400000);
     groups.sweep();
+    worlds.sweep();
     receipts.sweep();
     for (const [id,c] of calls) if (!c.active && Date.now() - c.time > 45000) finish(id, 'Timed out');
   }, 5000);
   sweep.unref();
-  return { server, wss, close: () => { clearInterval(sweep); for (const ws of wss.clients) ws.terminate();
+  return { server, wss, close: () => { clearInterval(sweep); worlds.close(); for (const ws of wss.clients) ws.terminate();
     wss.close(); server.close(); db.close(); } };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

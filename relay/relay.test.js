@@ -69,6 +69,12 @@ test('authenticated presence, offline delivery, and call audio', async t => {
   const data = Buffer.alloc(1920, 7).toString('base64');
   a.send({ type: 'audio', to: b.phone, callId, data });
   assert.equal((await b.wait('audio')).data, data);
+  const video=Buffer.alloc(300,0x55).toString('base64');
+  a.send({type:'video',to:b.phone,callId,mode:'spectate',data:video});
+  const picture=await b.wait('video');
+  assert.equal(picture.from,a.phone); assert.equal(picture.mode,'spectate'); assert.equal(picture.data,video);
+  a.send({type:'video_off',to:b.phone,callId});
+  assert.equal((await b.wait('video_off')).from,a.phone);
   a.send({ type: 'call_hangup', to: b.phone, callId });
   await b.wait('call_hangup');
 });

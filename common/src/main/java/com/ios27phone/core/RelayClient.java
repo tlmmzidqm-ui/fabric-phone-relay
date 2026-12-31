@@ -64,8 +64,11 @@ public final class RelayClient implements AutoCloseable {
 
     public synchronized boolean send(JsonObject object) {
         if (!ready || socket == null || closed) return false;
-        boolean audio = object.has("type") && Set.of("audio","group_audio").contains(object.get("type").getAsString());
-        if (pending >= (audio ? 8 : 128)) return false;
+        String type = object.has("type") ? object.get("type").getAsString() : "";
+        boolean audio = Set.of("audio", "group_audio").contains(type);
+        // Video frames are disposable. Keep room for audio and call control messages.
+        int limit = type.equals("video") ? 3 : audio ? 8 : 128;
+        if (pending >= limit) return false;
         WebSocket ws = socket;
         String payload = object.toString();
         pending++;

@@ -35,12 +35,14 @@ public final class Ios27PhoneMod implements ClientModInitializer {
             if (IDENTITY.setupComplete) restartRelay();
         } catch (Exception e) { LOG.error("Phone identity initialization failed", e); }
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            FaceTimeService.end();
             if (RELAY != null) RELAY.close();
             AUDIO.stop();
         }, "ios27phone-shutdown"));
     }
 
     public static void restartRelay() {
+        FaceTimeService.end();
         if (RELAY != null) RELAY.close();
         ActivityService.disconnected();
         AUDIO.stop(); ISLAND.endCall(); PRESENCE.onlineByPhone.clear();
@@ -113,6 +115,7 @@ public final class Ios27PhoneMod implements ClientModInitializer {
         finishCall(declined?"Declined":"Call ended");
     }
     private static void finishCall(String result) {
+        FaceTimeService.end();
         ActivityService.finish(result);
         AUDIO.stop(); ISLAND.endCall(); GroupService.activeGroup=""; CALL_RESULT=result;
     }
@@ -137,12 +140,16 @@ public final class Ios27PhoneMod implements ClientModInitializer {
     public static void tick() {
         ISLAND.tick();
         ActivityService.tick();
+        FaceTimeService.tick();
+        WorldService.tick();
         long now = System.currentTimeMillis();
         if (ISLAND.mode == DynamicIslandState.Mode.INCOMING_CALL && now >= nextRing) {
             AUDIO.tone(IDENTITY == null ? null : IDENTITY.speakerDevice, true); nextRing = now + 3000;
         }
     }
     private static void onPacket(JsonObject msg) {
+        if (FaceTimeService.receive(msg)) return;
+        if (WorldService.handle(msg)) return;
         String type = msg.get("type").getAsString();
         if (type.equals("group_audio")) {
             if (!GroupService.activeGroup.isEmpty() && ISLAND.mode==DynamicIslandState.Mode.ACTIVE_CALL

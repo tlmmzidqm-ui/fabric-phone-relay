@@ -2,6 +2,7 @@ package com.ios27phone.fabric;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.*;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -10,32 +11,61 @@ import net.minecraft.resources.Identifier;
 import com.mojang.blaze3d.platform.InputConstants;
 
 import java.nio.file.Path;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 
 final class YouTubeScreen extends DeviceScreen {
     private static final Identifier TEXTURE=Identifier.fromNamespaceAndPath("ios27phone","youtube_frame");
     private PhoneBrowser browser;
+    private BrowserFrameDecoder decoder;
     private DynamicTexture texture;
-    private boolean expanded, focused, pressed;
+    private boolean expanded, focused, pressed, searching;
+    private EditBox searchBox;
+    private String searchText="";
     private int vx,vy,vw,vh, imageW, imageH;
-    private double mouseX,mouseY;
 
     YouTubeScreen(Screen previous) { super("YouTube",previous); }
     @Override protected void init() {
+        if (searchBox!=null) searchText=searchBox.getValue();
+        searchBox=null;
         clearWidgets(); layout();
-        if (expanded) { x=Math.max(5,width/10); y=Math.max(5,height/20); w=width-2*x; h=height-2*y; }
+        if (expanded) { x=8; y=4; w=width-16; h=height-8; }
         button("‹ Back",left(),y+14,50,18,this::onClose);
-        button(expanded?"Phone":"Expand",x+w-66,y+14,54,18,()->{expanded=!expanded;init();});
-        int availableW=Math.max(1,w-16), availableH=Math.max(1,h-72);
-        vw=Math.min(availableW,availableH*PhoneBrowser.WIDTH/PhoneBrowser.HEIGHT);
-        vh=Math.max(1,vw*PhoneBrowser.HEIGHT/PhoneBrowser.WIDTH);
-        vx=x+(w-vw)/2; vy=y+38+(availableH-vh)/2;
+        button(expanded?"Phone":"Expand",x+w-66,y+14,54,18,()->{expanded=!expanded; searching=false; focused=false; init();});
+        int browserW=expanded?PhoneBrowser.WIDE_WIDTH:PhoneBrowser.WIDTH;
+        int browserH=expanded?PhoneBrowser.WIDE_HEIGHT:PhoneBrowser.HEIGHT;
+        boolean toolbar=expanded || searching;
+        int top=toolbar?64:38, bottom=expanded?18:34;
+        int availableW=Math.max(1,w-16), availableH=Math.max(1,h-top-bottom);
+        vw=Math.max(1,Math.min(availableW,availableH*browserW/browserH));
+        vh=Math.max(1,vw*browserH/browserW);
+        vx=x+(w-vw)/2; vy=y+top+(availableH-vh)/2;
         if (browser==null) {
             Path path=PhoneBrowser.findBrowser();
-            if (path!=null) browser=new PhoneBrowser(path);
+            if (path!=null) { browser=new PhoneBrowser(path); decoder=new BrowserFrameDecoder(browser); }
         }
         if (browser!=null) {
-            button("Feed",left(),y+h-29,52,18,()->{focused=false;browser.navigate("https://www.youtube.com/shorts");});
-            button("Retry",x+w-64,y+h-29,52,18,()->{stopBrowser();init();});
+            button("Retry",left()+54,y+14,42,18,()->{stopBrowser();init();});
+            browser.setExpanded(expanded);
+            if (expanded) {
+                button("Home",left(),y+39,52,20,()->go("https://www.youtube.com/"));
+                button("Shorts",left()+56,y+39,52,20,()->go("https://www.youtube.com/shorts"));
+                int sx=left()+116;
+                searchBox=field("Search YouTube",searchText,sx,y+39,Math.max(20,x+w-58-sx),200);
+                button("Go",x+w-54,y+39,42,20,this::search);
+            } else {
+                if (searching) {
+                    searchBox=field("Search YouTube",searchText,left(),y+39,wide()-38,200);
+                    button("Go",x+w-46,y+39,34,20,this::search);
+                }
+                int bw=(wide()-6)/3, by=y+h-29;
+                button("Home",left(),by,bw,18,()->go("https://www.youtube.com/"));
+                button("Shorts",left()+bw+3,by,bw,18,()->go("https://www.youtube.com/shorts"));
+                button(searching?"Close":"Search",left()+2*(bw+3),by,bw,18,()->{
+                    searching=!searching; focused=false; init();
+                    if (searchBox!=null) setFocused(searchBox);
+                });
+            }
         } else if (BrowserInstaller.supported()) {
             button(BrowserInstaller.running?"Installing…":"Download browser",left(),y+105,wide(),22,()->{
                 if (!BrowserInstaller.running) BrowserInstaller.install();
@@ -48,9 +78,10 @@ final class YouTubeScreen extends DeviceScreen {
             if (!BrowserInstaller.running && !BrowserInstaller.status.isEmpty() && PhoneBrowser.findBrowser()!=null) init();
             return;
         }
-        byte[] frame=browser.frame.getAndSet(null);
-        if (frame==null) return;
-        try (NativeImage image=NativeImage.read(frame)) {
+        NativeImage image=decoder==null?null:decoder.take();
+        if (image==null) return;
+        boolean owned=false;
+        try {
             int iw=image.getWidth(), ih=image.getHeight();
             if (iw<1 || ih<1 || iw>1024 || ih>2048) return;
             if (texture==null || iw!=imageW || ih!=imageH) {
@@ -58,8 +89,19 @@ final class YouTubeScreen extends DeviceScreen {
                 texture=new DynamicTexture("ios27phone youtube",iw,ih,false);
                 minecraft.getTextureManager().register(TEXTURE,texture);
             }
-            texture.getPixels().copyFrom(image); texture.upload();
+            texture.setPixels(image); owned=true; texture.upload();
         } catch (Exception e) { org.slf4j.LoggerFactory.getLogger("ios27phone").debug("Invalid browser frame",e); }
+        finally { if (!owned) image.close(); }
+    }
+    private void go(String url) {
+        focused=false; searching=false; clearFocus();
+        if (browser!=null) browser.navigate(url);
+        init();
+    }
+    private void search() {
+        if (searchBox==null || searchBox.getValue().isBlank()) return;
+        searchText=searchBox.getValue().trim();
+        go("https://www.youtube.com/results?search_query="+URLEncoder.encode(searchText,StandardCharsets.UTF_8));
     }
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float dt) {
         PhoneStyle.panel(g,x,y,w,h);
@@ -78,17 +120,26 @@ final class YouTubeScreen extends DeviceScreen {
     private boolean inside(double mx,double my) { return mx>=vx && my>=vy && mx<vx+vw && my<vy+vh; }
     private void pointer(String type,double mx,double my,int button,double delta) {
         if (browser==null) return;
-        double px=Math.max(0,Math.min(PhoneBrowser.WIDTH-1,(mx-vx)*PhoneBrowser.WIDTH/vw));
-        double py=Math.max(0,Math.min(PhoneBrowser.HEIGHT-1,(my-vy)*PhoneBrowser.HEIGHT/vh));
+        int browserW=browser.viewportWidth(), browserH=browser.viewportHeight();
+        double px=Math.max(0,Math.min(browserW-1,(mx-vx)*browserW/vw));
+        double py=Math.max(0,Math.min(browserH-1,(my-vy)*browserH/vh));
         browser.mouse(type,px,py,button,delta);
     }
     @Override public void mouseMoved(double mx,double my) {
-        super.mouseMoved(mx,my); mouseX=mx; mouseY=my;
-        if (inside(mx,my)) pointer("mouseMoved",mx,my,0,0);
+        super.mouseMoved(mx,my);
+        if (inside(mx,my) && allowPointerMove(mx,my)) pointer("mouseMoved",mx,my,0,0);
+    }
+    private long lastPointerMove;
+    private double lastPointerX=Double.NaN, lastPointerY=Double.NaN;
+    private boolean allowPointerMove(double x,double y) {
+        if (x==lastPointerX && y==lastPointerY) return false;
+        long now=System.nanoTime();
+        if (now-lastPointerMove<33_000_000L) return false;
+        lastPointerMove=now; lastPointerX=x; lastPointerY=y; return true;
     }
     @Override public boolean mouseClicked(MouseButtonEvent e,boolean doubleClick) {
         if (browser!=null && inside(e.x(),e.y())) {
-            focused=true; pressed=true; pointer("mousePressed",e.x(),e.y(),e.button(),0); return true;
+            clearFocus(); focused=true; pressed=true; pointer("mousePressed",e.x(),e.y(),e.button(),0); return true;
         }
         focused=false; return super.mouseClicked(e,doubleClick);
     }
@@ -117,6 +168,7 @@ final class YouTubeScreen extends DeviceScreen {
     }
     @Override public boolean keyPressed(KeyEvent e) {
         if (e.key()==InputConstants.KEY_ESCAPE) { onClose(); return true; }
+        if (searchBox!=null && searchBox.isFocused() && e.key()==InputConstants.KEY_RETURN) { search(); return true; }
         if (!focused || browser==null) return super.keyPressed(e);
         if ((e.modifiers()&2)!=0 && e.key()==InputConstants.KEY_V) {
             browser.text(minecraft.keyboardHandler.getClipboard()); return true;
@@ -135,6 +187,10 @@ final class YouTubeScreen extends DeviceScreen {
     private void releaseTexture() {
         if (texture!=null) { minecraft.getTextureManager().release(TEXTURE); texture=null; }
     }
-    private void stopBrowser() { if (browser!=null) { browser.close(); browser=null; } releaseTexture(); focused=false; pressed=false; }
+    private void stopBrowser() {
+        if (decoder!=null) { decoder.close(); decoder=null; }
+        if (browser!=null) { browser.close(); browser=null; }
+        releaseTexture(); focused=false; pressed=false;
+    }
     @Override public void removed() { stopBrowser(); super.removed(); }
 }

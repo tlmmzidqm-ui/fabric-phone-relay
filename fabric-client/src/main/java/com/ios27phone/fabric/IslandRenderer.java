@@ -11,6 +11,12 @@ public final class IslandRenderer {
     private static long lastRevision=-1;
     public static void render(GuiGraphicsExtractor g) {
         if (Ios27PhoneMod.IDENTITY == null || !Ios27PhoneMod.IDENTITY.setupComplete) return;
+        if (FaceTimeService.mode()!=FaceTimeService.Mode.OFF) {
+            int x=Math.max(0,Math.min(g.guiWidth()-76,g.guiWidth()/2+115));
+            g.fill(x,4,x+74,18,0xe0202925);
+            g.fill(x+4,8,x+9,13,0xff30d158);
+            g.text(Minecraft.getInstance().font,"Camera on",x+13,6,0xffd6ffe1,false);
+        }
         var state = Ios27PhoneMod.ISLAND;
         boolean small = state.mode == DynamicIslandState.Mode.NOTCH;
         if (small && !ActivityService.data.showIdleIsland) return;
